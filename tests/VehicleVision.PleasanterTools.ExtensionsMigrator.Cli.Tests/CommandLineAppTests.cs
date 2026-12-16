@@ -103,6 +103,19 @@ public sealed class CommandLineAppTests
         Assert.DoesNotContain(SecretKey, result.Out + result.Err, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task check_は空か空白だけの_API_キーを使い方の誤りにして通信しない(string apiKey)
+    {
+        var app = CreateApp(() => throw new InvalidOperationException("通信してはならない"));
+
+        var result = await RunAsync(app, ["check"], name => name == "PLEASANTER_API_KEY" ? apiKey : Environment(name));
+
+        Assert.Equal(ExitCodes.UsageError, result.Code);
+        Assert.Contains("PLEASANTER_API_KEY", result.Err, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void PleasanterOptions_の文字列表現は_API_キーを含まない()
     {

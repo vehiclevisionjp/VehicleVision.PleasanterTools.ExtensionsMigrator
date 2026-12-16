@@ -23,8 +23,9 @@ public static class PleasanterEnvironment
         };
     }
 
+    /// <summary>空と空白だけの値は未設定として扱う（DotNetClient 0.6.0 以降は、空白だけの API キーを通信の時点で拒否するため、読み込みの時点で止める）。</summary>
     private static string Required(Func<string, string?> getEnvironmentVariable, string name) =>
-        getEnvironmentVariable(name) is { Length: > 0 } value
+        getEnvironmentVariable(name) is { } value && !string.IsNullOrWhiteSpace(value)
             ? value
             : throw new InvalidOperationException($"Environment variable {name} is not set.");
 }
