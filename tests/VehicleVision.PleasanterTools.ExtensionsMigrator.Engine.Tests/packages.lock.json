@@ -10,12 +10,12 @@
       },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
-        "requested": "[18.11.1, )",
-        "resolved": "18.11.1",
-        "contentHash": "WhRZZb+oLAB2neaTa773vfPl+eIyfaMtDSZBHFJtWccty0OZbPXimIzDv1/dux5/Sr2/GqKEzOT8U4295g1GJg==",
+        "requested": "[18.12.0, )",
+        "resolved": "18.12.0",
+        "contentHash": "MdVkskM2ZCKSlNts5DIbz9MZidX7SwcXKBoBqY4XT91b30hAwC8PkjWbdGKRak6BKAD1BQqaZnh/SD0AJGoDCQ==",
         "dependencies": {
-          "Microsoft.CodeCoverage": "18.11.1",
-          "Microsoft.TestPlatform.TestHost": "18.11.1"
+          "Microsoft.CodeCoverage": "18.12.0",
+          "Microsoft.TestPlatform.TestHost": "18.12.0"
         }
       },
       "xunit": {
@@ -37,26 +37,34 @@
       },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
-        "resolved": "18.11.1",
-        "contentHash": "E3VdeksrrkN0fp/Fjsfr3yraNGHbgxRx3k2pjVIohYiZcCcrXQ/Dz6YX7KcZpx8NCf4G8yqnGA5OnMalds/qjg=="
+        "resolved": "18.12.0",
+        "contentHash": "OhOPSaCAQhBJgXF1OrX0uK3eTkwZ1XnM44iGLZplYgKrmgKzQUdv9xtGGaE568RuQ738TlrTJ3pm9aWL5FH7iw=="
       },
       "Microsoft.TestPlatform.ObjectModel": {
         "type": "Transitive",
-        "resolved": "18.11.1",
-        "contentHash": "CWP0wn6kt1LYKTPIlQZbklsZVZDurjszhX5+ijQaxFTJ4p6SNygniudtTcwIxPU1mDTHba7H3AwQ1AC40AA6bw=="
+        "resolved": "18.12.0",
+        "contentHash": "ilT2o4v/c1joLgsfzS4dYQ71bWAy/RsA6fBY7f5OEUpUsUhwIzoliGeXdS3yctWuy4NZyuSVlO7dPX4ed7R06A=="
       },
       "Microsoft.TestPlatform.TestHost": {
         "type": "Transitive",
-        "resolved": "18.11.1",
-        "contentHash": "dVQMb8GArL+vWgTbYhOgsCA1gKI1l52jfdw9pvQiaet5IbzwioQDCzbGDVt9QeeHCrMnheW2FA+Sm92mxGr+3w==",
+        "resolved": "18.12.0",
+        "contentHash": "WTT912JUqmFa2BkCeXPkMCUpbYOqsbeRfRJdhaIQROx49iokgnGPAlKvXmHWKC9nJwWrHwSQfR+k+Qn7NCxfzw==",
         "dependencies": {
-          "Microsoft.TestPlatform.ObjectModel": "18.11.1"
+          "Microsoft.TestPlatform.ObjectModel": "18.12.0"
         }
+      },
+      "VehicleVision.PleasanterTools.Core.Contracts": {
+        "type": "Transitive",
+        "resolved": "0.3.0",
+        "contentHash": "aT4Wcu5MLXPrjABgYxouG554A62lCNAtu90Xq67zXBEZW/fsUMuYY+X26I8LNiz/RGyIlkymp4aKihPLudHaIQ=="
       },
       "VehicleVision.PleasanterTools.DotNetClient": {
         "type": "Transitive",
-        "resolved": "0.4.0",
-        "contentHash": "1NC14fthCATUbNejOzGYQDXNiIN6kkwfPUTh/z4uCXAfnG289CE3hQWJEQZc29Texsn47w0h099ZTzQOT1EFVQ=="
+        "resolved": "0.7.0",
+        "contentHash": "9B7c+rIhFI/MlvqBv1C8LwH0t5JwIAI14dG+eQVom6Ha2050hBnLxOwsbr5VwqixHOXDBj5tSIvklUtgmnUZSA==",
+        "dependencies": {
+          "VehicleVision.PleasanterTools.Core.Contracts": "0.3.0"
+        }
       },
       "xunit.abstractions": {
         "type": "Transitive",
@@ -101,7 +109,7 @@
       "vehiclevision.pleasantertools.extensionsmigrator.engine": {
         "type": "Project",
         "dependencies": {
-          "VehicleVision.PleasanterTools.DotNetClient": "[0.4.0, )"
+          "VehicleVision.PleasanterTools.DotNetClient": "[0.7.0, )"
         }
       }
     }

@@ -4,9 +4,17 @@
     "net10.0": {
       "VehicleVision.PleasanterTools.DotNetClient": {
         "type": "Direct",
-        "requested": "[0.4.0, )",
-        "resolved": "0.4.0",
-        "contentHash": "1NC14fthCATUbNejOzGYQDXNiIN6kkwfPUTh/z4uCXAfnG289CE3hQWJEQZc29Texsn47w0h099ZTzQOT1EFVQ=="
+        "requested": "[0.7.0, )",
+        "resolved": "0.7.0",
+        "contentHash": "9B7c+rIhFI/MlvqBv1C8LwH0t5JwIAI14dG+eQVom6Ha2050hBnLxOwsbr5VwqixHOXDBj5tSIvklUtgmnUZSA==",
+        "dependencies": {
+          "VehicleVision.PleasanterTools.Core.Contracts": "0.3.0"
+        }
+      },
+      "VehicleVision.PleasanterTools.Core.Contracts": {
+        "type": "Transitive",
+        "resolved": "0.3.0",
+        "contentHash": "aT4Wcu5MLXPrjABgYxouG554A62lCNAtu90Xq67zXBEZW/fsUMuYY+X26I8LNiz/RGyIlkymp4aKihPLudHaIQ=="
       }
     }
   }
