@@ -45,13 +45,10 @@ Pleasanter の拡張機能を、**ファイルで管理する形から Extension
 
 ## 導入
 
-.NET 10 ランタイム（SDK）が要ります。配布は dotnet tool（NuGet）を予定しています。
-
-> **NuGet へは、まだ公開していません。** 次のコマンドは、公開後に使えるようになる予定の形です（現時点では動きません）。
-> 公開されるまでは、ソースからのビルドが必要です（[開発ガイド](_documents/開発ガイド.md)）。
+.NET 10 ランタイム（SDK）が要ります。NuGet で dotnet tool のプレビュー版 `0.1.0-preview.1` を公開しています。
 
 ```bash
-dotnet tool install --global VehicleVision.PleasanterTools.ExtensionsMigrator
+dotnet tool install --global VehicleVision.PleasanterTools.ExtensionsMigrator --version 0.1.0-preview.1
 extensions-migrator --help
 ```
 
@@ -122,7 +119,6 @@ Extensions API の権限や、テナントごとの権限までは確かめま�
 - **実機の Pleasanter では確認していません。** `inventory`・`validate`・`plan`・`check` は、合成データとスタブの API を使った単体テストで確認した範囲です。
   実機で確認した版・環境が出たら、ここへ書きます
 - 読み取り専用のコマンドだけです。登録・適用・復旧・Azure（Kudu）上のソースは未実装です（最初はローカルのファイルだけを扱う予定です）
-- NuGet（dotnet tool）では、まだ公開していません
 
 進み具合と順序は GitHub の Issue（親の Issue にまとめています）を見てください。実装の状況の詳細は [アーキテクチャ方針](_documents/アーキテクチャ方針.md) にあります。
 
