@@ -6,6 +6,42 @@ namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Tests;
 
 public sealed class CommandLineAppTests
 {
+    [Theory]
+    [InlineData("validate", "-?")]
+    [InlineData("validate", "/?")]
+    [InlineData("/?")]
+    public async Task 共通のヘルプの書式でヘルプを出す(params string[] args)
+    {
+        var result = await RunAsync(CreateApp(), args);
+
+        Assert.Equal(0, result.Code);
+        Assert.Contains("Usage:", result.Out);
+    }
+
+    [Theory]
+    [InlineData("-source", "no-such-directory")]
+    [InlineData("/SOURCE:no-such-directory")]
+    public async Task 共通の書式は既存の書式と同じ結果になる(params string[] options)
+    {
+        var expected = await RunAsync(CreateApp(), ["validate", "--source", "no-such-directory"]);
+
+        var result = await RunAsync(CreateApp(), ["validate", .. options]);
+
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData("powershell")]
+    [InlineData("bash")]
+    [InlineData("zsh")]
+    public async Task 補完のスクリプトを出す(string shell)
+    {
+        var result = await RunAsync(CreateApp(), ["completion", shell]);
+
+        Assert.Equal(0, result.Code);
+        Assert.Contains("extensions-migrator", result.Out);
+    }
+
     private const string SecretKey = "test-secret-key-0123456789";
 
     private static readonly IReadOnlySet<string> NoOptions = new HashSet<string>();

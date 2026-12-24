@@ -53,10 +53,18 @@
           "Microsoft.TestPlatform.ObjectModel": "18.12.0"
         }
       },
+      "VehicleVision.PleasanterTools.Core.Cli": {
+        "type": "Transitive",
+        "resolved": "0.9.0",
+        "contentHash": "1imHq+/HHdEus1Z4+W2/Udg0miFwhjagPUvnQ6LzAh+4MKumNgegqFf2fxMctj9S3ddkP5RD70eJ43RB3XFagw==",
+        "dependencies": {
+          "VehicleVision.PleasanterTools.Core.Contracts": "0.9.0"
+        }
+      },
       "VehicleVision.PleasanterTools.Core.Contracts": {
         "type": "Transitive",
-        "resolved": "0.3.0",
-        "contentHash": "aT4Wcu5MLXPrjABgYxouG554A62lCNAtu90Xq67zXBEZW/fsUMuYY+X26I8LNiz/RGyIlkymp4aKihPLudHaIQ=="
+        "resolved": "0.9.0",
+        "contentHash": "3Uf7WI7OfXh0QWQCsB7ajOrGRY6pdcF0EbkdnwakRKDx4T1K8NWGvi88KVuJ9kb3y1VhrkA1YrohCA9t6Lvtfw=="
       },
       "VehicleVision.PleasanterTools.DotNetClient": {
         "type": "Transitive",
@@ -109,6 +117,7 @@
       "VehicleVision.PleasanterTools.ExtensionsMigrator": {
         "type": "Project",
         "dependencies": {
+          "VehicleVision.PleasanterTools.Core.Cli": "[0.9.0, )",
           "VehicleVision.PleasanterTools.ExtensionsMigrator.Engine": "[0.1.0, )"
         }
       },
