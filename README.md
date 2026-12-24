@@ -114,6 +114,23 @@ Extensions API の権限や、テナントごとの権限までは確かめま�
 | 1 | 処理は動いたが、失敗・検査の指摘がある（`validate` の指摘、接続失敗、台帳の破損など） |
 | 2 | 引数・設定の誤り、または未実装のコマンド（何も実行していません） |
 
+### 引数の書式とシェル補完
+
+オプションは `--名前` のほか `-名前`・`/名前` でも指定でき、値は `名前 値`・`名前=値`・`名前:値` のいずれでも渡せます。
+大文字小文字は区別しません（値は区別する場合があります）。`-?`・`/?` でもヘルプを表示します。
+これまでの書式は、そのまま使えます。
+
+シェル補完のスクリプトは `completion` で出力します。
+
+```sh
+# bash（zsh は zsh、PowerShell は powershell を指定）
+source <(extensions-migrator completion bash)
+```
+
+```powershell
+extensions-migrator completion powershell | Out-String | Invoke-Expression
+```
+
 ## 制限と未確認の点
 
 - **実機の Pleasanter では確認していません。** `inventory`・`validate`・`plan`・`check` は、合成データとスタブの API を使った単体テストで確認した範囲です。

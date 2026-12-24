@@ -30,6 +30,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 当社の共通部品 Core の CLI の部品（引数の共通の書式とシェル補完。LICENSING.md の core） -->
+    <PackageReference Include="VehicleVision.PleasanterTools.Core.Cli" Version="0.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\VehicleVision.PleasanterTools.ExtensionsMigrator.Engine\VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.csproj" />
   </ItemGroup>
 
