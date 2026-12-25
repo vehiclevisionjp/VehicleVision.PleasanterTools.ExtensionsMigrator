@@ -26,7 +26,7 @@ Pleasanter の拡張機能を、**ファイルで管理する形から Extension
 
 最終的には、読んだ設定を、意味を保ったまま無効状態で登録し、読み戻して照合し、確認できたものだけをファイルから外して DB 側を有効にすることを目指します（上の未実装のコマンド）。
 未実装のコマンドを実行すると `Unknown command` となり、終了コード 2 で終わります（何も実行しません）。
-`--help` で一覧、`--version` で版を表示します。
+`--help` で一覧、`--version` で版を表示します。以降の説明は開発中の版のもので、公開済みの `0.1.0-preview.1` とは[動きが違います](#010-preview1-からの破壊的変更)。
 
 変更を伴うコマンドは、`plan` で確認した plan の ID・ハッシュと journal を指定して実行する設計です。確認していない plan へ黙って適用しません。
 
@@ -51,6 +51,40 @@ Pleasanter の拡張機能を、**ファイルで管理する形から Extension
 dotnet tool install --global VehicleVision.PleasanterTools.ExtensionsMigrator --version 0.1.0-preview.1
 extensions-migrator --help
 ```
+
+## 0.1.0-preview.1 からの破壊的変更
+
+CLI の動きを、製品群の共通仕様に揃えました（次の版から。版番号は未定です）。環境変数の書き換えと版の更新は、同時に行ってください。
+
+### 環境変数の名前
+
+| 旧名（0.1.0-preview.1） | 新名 |
+| --- | --- |
+| `PLEASANTER_BASE_URL` | `VVPT_PLEASANTER_BASE_URL` |
+| `PLEASANTER_API_KEY` | `VVPT_PLEASANTER_API_KEY` |
+| （なし） | `VVPT_PLEASANTER_API_KEY_FILE`（追加。API キーを書いたファイルのパス） |
+
+**旧名は読みません。** 旧名だけを設定した環境は、新名が未設定として終了コード 2 で終わります。
+シェルの設定・タスクスケジューラ・コンテナ定義・CI の秘密などを書き換えてください。
+
+### 終了コードと引数
+
+| 場合 | 以前 | 今 |
+| --- | --- | --- |
+| `plan` に衝突（`Conflict`）・ブロック（`Blocked`）がある | 0 | 1（`--out` のファイルは書きます） |
+| Ctrl+C などの中断 | 1 | 130 |
+| 余分な引数（コマンドが使わない位置引数） | 無視して実行 | 2（何も実行しません） |
+| `validate` の `--inventory` が読めない | 検査の行を出してから 2 | 何も出力せずに 2 |
+
+`plan` の終了コードで成功を判定しているスクリプト・CI は、衝突があると失敗になります。
+
+### 出力
+
+出力を読み取っているスクリプトは、直す必要があります。機械で読むときは、`--json` を使ってください。
+
+- エラーは `[ERROR] …`（標準エラー）、成功の要約は `[OK] …`（標準出力）で始まります。`Connected.` は `[OK] Connected.`、`Connection failed.` は標準エラーの `[ERROR] Connection failed.` になりました
+- `validate` の指摘の行は `error: code: key: message` から `error [code] key: message`（警告は `warning [code] …`）になりました
+- 出力は ASCII だけです。日本語のファイル名などは `?` になります（`--json` では `\uXXXX` のエスケープで、元の文字が分かります）
 
 ## 使い方（`inventory`・`validate`）
 
@@ -82,8 +116,8 @@ extensions-migrator validate  --source <Parameters のフォルダ> [--inventory
 ### `plan`（対象 API との照合。読み取りだけ）
 
 ```bash
-export PLEASANTER_BASE_URL=https://pleasanter.example.com
-export PLEASANTER_API_KEY=...   # 環境変数でだけ渡す（引数・設定・plan・ログには残りません）
+export VVPT_PLEASANTER_BASE_URL=https://pleasanter.example.com
+export VVPT_PLEASANTER_API_KEY=...   # 引数では渡せません（plan・ログにも残りません）
 extensions-migrator plan --source <Parameters のフォルダ> --tenant-id <テナント ID> [--ledger ledger.json] [--rules rules.json] --out plan.json
 ```
 
@@ -94,31 +128,65 @@ extensions-migrator plan --source <Parameters のフォルダ> --tenant-id <テ�
 - 他のテナントのレコードは照合に使わず、件数だけ出します。`--tenant-id` は必須です
 - 台帳が壊れている（チェックサム不一致・途切れ・別のソースのもの）ときは、空の台帳として扱わず、終了コード 1 で止まります
 - plan の ID は内容から決まります（作成日時を含みません）。本文は埋め込まず、ハッシュだけです
+- `Conflict` か `Blocked` が 1 件でもあれば、終了コード 1 です（`--out` のファイルは書きます）
 
 ### `check`（接続の確認。何も書かない）
 
 ```bash
-export PLEASANTER_BASE_URL=https://pleasanter.example.com
-export PLEASANTER_API_KEY=...
+export VVPT_PLEASANTER_BASE_URL=https://pleasanter.example.com
+export VVPT_PLEASANTER_API_KEY_FILE=/path/to/api-key.txt   # VVPT_PLEASANTER_API_KEY とはどちらか片方
 extensions-migrator check
 ```
 
 Pleasanter の API（`api/users/Get`）へ読み取りの要求を 1 回送り、届くこと・API キーが拒否されないことだけを確かめます。
 Extensions API の権限や、テナントごとの権限までは確かめません。
 
+`check` と `plan` が読む環境変数は次のとおりです。
+
+| 環境変数 | 内容 |
+| --- | --- |
+| `VVPT_PLEASANTER_BASE_URL` | 接続先の URL（必須） |
+| `VVPT_PLEASANTER_API_KEY` | API キー |
+| `VVPT_PLEASANTER_API_KEY_FILE` | API キーを書いたファイルのパス。前後の空白・改行は除きます |
+
+API キーは、`VVPT_PLEASANTER_API_KEY` と `VVPT_PLEASANTER_API_KEY_FILE` の**どちらか片方**を設定します。
+両方を設定したとき、ファイルが読めない・空のときは、終了コード 2 で終わります。
+
+### 出力と `--json`
+
+結果は標準出力、進行・警告・エラー（`[WARN]`・`[ERROR]`）は標準エラーへ出します。
+`check`・`inventory`・`validate`・`plan` は、`--json` で標準出力に 1 行の JSON を出します。
+
+```json
+{"command":"check","ok":true,"exitCode":0,"errors":[],"warnings":[]}
+```
+
+`command`・`ok`・`exitCode`・`errors`・`warnings` は共通で、`errors`・`warnings` の要素は `code`・`message`（と、場所を示す `path`）です。
+固有の項目は次のとおりです。
+
+| コマンド | 固有の項目 |
+| --- | --- |
+| `check` | なし |
+| `inventory` | `sourceId`・`ruleSet`・`settings`・`files`・`settingsByClassification`・`filesByClassification`・`diagnostics`・`written` |
+| `validate` | `checked`（`settings`・`files`） |
+| `plan` | `planId`・`actions`・`sourceId`・`targetBaseUrl`・`tenantId`・`recordsRead`・`recordsInTenant`・`recordsInOtherTenants`・`unmanagedTargetRecords`・`written` |
+
+引数の誤りなどで終了コード 2 のとき、固有の項目はありません。中断（130）のときは、JSON を出しません。
+
 ### 終了コード
 
 | 終了コード | 意味 |
 | --- | --- |
 | 0 | 成功 |
-| 1 | 処理は動いたが、失敗・検査の指摘がある（`validate` の指摘、接続失敗、台帳の破損など） |
+| 1 | 処理の失敗、または検査の指摘がある（`validate` の指摘、`plan` の衝突・ブロック、接続失敗、台帳の破損など） |
 | 2 | 引数・設定の誤り、または未実装のコマンド（何も実行していません） |
+| 130 | Ctrl+C などの中断（1 回目は安全な所で止め、2 回目はすぐ終了します） |
 
 ### 引数の書式とシェル補完
 
 オプションは `--名前` のほか `-名前`・`/名前` でも指定でき、値は `名前 値`・`名前=値`・`名前:値` のいずれでも渡せます。
-大文字小文字は区別しません（値は区別する場合があります）。`-?`・`/?` でもヘルプを表示します。
-これまでの書式は、そのまま使えます。
+オプション名とコマンド名の大文字小文字は区別しません。`-?`・`/?` でもヘルプを表示します。
+未知のオプション・余分な引数・重複は、終了コード 2 になります。
 
 シェル補完のスクリプトは `completion` で出力します。
 

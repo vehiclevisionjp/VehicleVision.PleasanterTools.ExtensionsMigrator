@@ -1,8 +1,8 @@
 using System.Net;
+using VehicleVision.PleasanterTools.Core.Contracts;
 using VehicleVision.PleasanterTools.DotNetClient;
-using VehicleVision.PleasanterTools.ExtensionsMigrator.Cli;
 
-namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Tests;
+namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Cli.Tests;
 
 public sealed class CommandLineAppTests
 {
@@ -44,12 +44,10 @@ public sealed class CommandLineAppTests
 
     private const string SecretKey = "test-secret-key-0123456789";
 
-    private static readonly IReadOnlySet<string> NoOptions = new HashSet<string>();
-
     private static CommandLineApp CreateApp(Func<HttpClient>? factory = null) => new(
     [
         new CheckCommand(factory ?? (() => new HttpClient(new FixedHandler(HttpStatusCode.OK)))),
-        new NotImplementedCommand("inventory", "List."),
+        new InventoryCommand(),
     ]);
 
     private static async Task<(int Code, string Out, string Err)> RunAsync(
@@ -68,7 +66,7 @@ public sealed class CommandLineAppTests
     {
         var result = await RunAsync(CreateApp(), []);
 
-        Assert.Equal(ExitCodes.UsageError, result.Code);
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
         Assert.Contains("Usage:", result.Err, StringComparison.Ordinal);
     }
 
@@ -77,9 +75,10 @@ public sealed class CommandLineAppTests
     {
         var result = await RunAsync(CreateApp(), ["--help"]);
 
-        Assert.Equal(ExitCodes.Success, result.Code);
+        Assert.Equal(ExitCodeValues.Success, result.Code);
         Assert.Contains("inventory", result.Out, StringComparison.Ordinal);
-        Assert.Contains("not implemented yet", result.Out, StringComparison.Ordinal);
+        Assert.Contains("completion", result.Out, StringComparison.Ordinal);
+        Assert.Contains("VVPT_PLEASANTER_API_KEY", result.Out, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -87,17 +86,22 @@ public sealed class CommandLineAppTests
     {
         var result = await RunAsync(CreateApp(), ["unknown"]);
 
-        Assert.Equal(ExitCodes.UsageError, result.Code);
-        Assert.Contains("Unknown command: unknown", result.Err, StringComparison.Ordinal);
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.Contains("[ERROR] Unknown command: unknown", result.Err, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task 未実装のコマンドは何も実行せず_2_で終わる()
+    [Theory]
+    [InlineData("check", "extra")]
+    [InlineData("inventory", "--source", ".", "extra")]
+    public async Task 余った引数は黙って無視せず_2_で終わり_何も実行しない(params string[] args)
     {
-        var result = await RunAsync(CreateApp(), ["inventory"]);
+        var app = CreateApp(() => throw new InvalidOperationException("通信してはならない"));
 
-        Assert.Equal(ExitCodes.UsageError, result.Code);
-        Assert.Contains("not implemented yet", result.Err, StringComparison.Ordinal);
+        var result = await RunAsync(app, args, Environment);
+
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.Contains("[ERROR] Unknown option or argument: extra", result.Err, StringComparison.Ordinal);
+        Assert.Empty(result.Out);
     }
 
     [Fact]
@@ -105,7 +109,7 @@ public sealed class CommandLineAppTests
     {
         var result = await RunAsync(CreateApp(), ["check", "--nope"]);
 
-        Assert.Equal(ExitCodes.UsageError, result.Code);
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
         Assert.Contains("Unknown option: --nope", result.Err, StringComparison.Ordinal);
     }
 
@@ -114,8 +118,8 @@ public sealed class CommandLineAppTests
     {
         var result = await RunAsync(CreateApp(), ["check"]);
 
-        Assert.Equal(ExitCodes.UsageError, result.Code);
-        Assert.Contains("PLEASANTER_BASE_URL", result.Err + result.Out, StringComparison.Ordinal);
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.Contains("[ERROR] Environment variable VVPT_PLEASANTER_BASE_URL is not set.", result.Err, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -123,8 +127,8 @@ public sealed class CommandLineAppTests
     {
         var result = await RunAsync(CreateApp(), ["check"], Environment);
 
-        Assert.Equal(ExitCodes.Success, result.Code);
-        Assert.Equal("Connected." + System.Environment.NewLine, result.Out);
+        Assert.Equal(ExitCodeValues.Success, result.Code);
+        Assert.Equal("[OK] Connected." + System.Environment.NewLine, result.Out);
         Assert.DoesNotContain(SecretKey, result.Out + result.Err, StringComparison.Ordinal);
     }
 
@@ -135,7 +139,7 @@ public sealed class CommandLineAppTests
 
         var result = await RunAsync(app, ["check"], Environment);
 
-        Assert.Equal(ExitCodes.Failure, result.Code);
+        Assert.Equal(ExitCodeValues.Failure, result.Code);
         Assert.DoesNotContain(SecretKey, result.Out + result.Err, StringComparison.Ordinal);
     }
 
@@ -146,10 +150,10 @@ public sealed class CommandLineAppTests
     {
         var app = CreateApp(() => throw new InvalidOperationException("通信してはならない"));
 
-        var result = await RunAsync(app, ["check"], name => name == "PLEASANTER_API_KEY" ? apiKey : Environment(name));
+        var result = await RunAsync(app, ["check"], name => name == "VVPT_PLEASANTER_API_KEY" ? apiKey : Environment(name));
 
-        Assert.Equal(ExitCodes.UsageError, result.Code);
-        Assert.Contains("PLEASANTER_API_KEY", result.Err, StringComparison.Ordinal);
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.Contains("VVPT_PLEASANTER_API_KEY", result.Err, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -161,28 +165,109 @@ public sealed class CommandLineAppTests
     }
 
     [Fact]
-    public void 引数の解析は等号と空白の両方で値を受け_重複と欠落を誤りにする()
+    public async Task 旧名の環境変数は読まない()
     {
-        var values = new HashSet<string> { "--out", "--config" };
-        var flags = new HashSet<string> { "--yes" };
+        var app = CreateApp(() => throw new InvalidOperationException("通信してはならない"));
 
-        var ok = ParsedArguments.Parse(["--out=a", "--config", "b", "--yes", "x"], values, flags);
-        Assert.Null(ok.Error);
-        Assert.Equal("a", ok.Value("--out"));
-        Assert.Equal("b", ok.Value("--config"));
-        Assert.True(ok.Flag("--yes"));
-        Assert.Equal(["x"], ok.Positionals);
+        var result = await RunAsync(app, ["check"], name => name switch
+        {
+            "PLEASANTER_BASE_URL" => "https://example.invalid",
+            "PLEASANTER_API_KEY" => SecretKey,
+            _ => null,
+        });
 
-        Assert.NotNull(ParsedArguments.Parse(["--out", "a", "--out", "b"], values, flags).Error);
-        Assert.NotNull(ParsedArguments.Parse(["--out"], values, flags).Error);
-        Assert.NotNull(ParsedArguments.Parse(["--yes=1"], values, flags).Error);
-        Assert.NotNull(ParsedArguments.Parse(["--x"], NoOptions, NoOptions).Error);
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.Contains("VVPT_PLEASANTER_BASE_URL is not set", result.Err, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void API_キーはファイルから読み_前後の空白と改行を除く()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, $"  {SecretKey}\r\n");
+
+            var options = PleasanterEnvironment.FromEnvironment(FileEnvironment(path));
+
+            Assert.Equal(SecretKey, options.ApiKey);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" \n")]
+    public async Task check_は_API_キーのファイルが読めないか空なら_2_で終わる(string? content)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "em-key-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            if (content is not null)
+            {
+                File.WriteAllText(path, content);
+            }
+
+            var app = CreateApp(() => throw new InvalidOperationException("通信してはならない"));
+            var result = await RunAsync(app, ["check"], FileEnvironment(path));
+
+            Assert.Equal(ExitCodeValues.UsageError, result.Code);
+            Assert.Contains("API key file", result.Err, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task API_キーの値とファイルの両方の指定は_2_で終わる()
+    {
+        var result = await RunAsync(
+            CreateApp(), ["check"], name => name == "VVPT_PLEASANTER_API_KEY_FILE" ? "key.txt" : Environment(name));
+
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.Contains("Set only one", result.Err, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretKey, result.Out + result.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task 中断は_130_で終わる()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        var output = new StringWriter();
+
+        var code = await CreateApp().RunAsync(["check"], output, new StringWriter(), Environment, cancellation.Token);
+
+        Assert.Equal(ExitCodeValues.Interrupted, code);
+        Assert.Empty(output.ToString());
+    }
+
+    [Fact]
+    public async Task completion_は_json_を受けない()
+    {
+        var result = await RunAsync(CreateApp(), ["completion", "bash", "--json"]);
+
+        Assert.Equal(ExitCodeValues.UsageError, result.Code);
+        Assert.DoesNotContain("complete -F", result.Out, StringComparison.Ordinal);
+    }
+
+    private static Func<string, string?> FileEnvironment(string path) => name => name switch
+    {
+        "VVPT_PLEASANTER_BASE_URL" => "https://example.invalid",
+        "VVPT_PLEASANTER_API_KEY_FILE" => path,
+        _ => null,
+    };
 
     private static string? Environment(string name) => name switch
     {
-        "PLEASANTER_BASE_URL" => "https://example.invalid",
-        "PLEASANTER_API_KEY" => SecretKey,
+        "VVPT_PLEASANTER_BASE_URL" => "https://example.invalid",
+        "VVPT_PLEASANTER_API_KEY" => SecretKey,
         _ => null,
     };
 

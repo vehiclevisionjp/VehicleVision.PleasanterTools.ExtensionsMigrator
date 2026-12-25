@@ -1,5 +1,6 @@
 using System.Globalization;
-using VehicleVision.PleasanterTools.DotNetClient;
+using VehicleVision.PleasanterTools.Core.Cli;
+using VehicleVision.PleasanterTools.Core.Contracts;
 using VehicleVision.PleasanterTools.ExtensionsMigrator.Engine;
 using VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Inventory;
 using VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Ledger;
@@ -11,101 +12,111 @@ namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Cli;
 /// <summary>ソースと対象の Extensions API（読み取りだけ）を照合し、変更を伴わない plan を出す。</summary>
 public sealed class PlanCommand(Func<HttpClient> httpClientFactory, TimeProvider? clock = null) : ICommand
 {
-    private static readonly IReadOnlySet<string> Values =
-        new HashSet<string>(SourceOptions.Values) { "--tenant-id", "--ledger", "--out" };
-
-    private static readonly IReadOnlySet<string> None = new HashSet<string>();
-
-    public string Name => "plan";
-
-    public string Summary => "Compare the source with the target Extensions API and write a read-only plan.";
-
-    public IReadOnlySet<string> ValueOptions => Values;
-
-    public IReadOnlySet<string> FlagOptions => None;
+    public CommandSpec Spec { get; } = new(
+        "plan",
+        "Compare the source with the target API (read-only; env: VVPT_PLEASANTER_*).",
+        [
+            .. SourceOptions.All,
+            new() { Name = "tenant-id", Description = "Tenant ID of the target.", Kind = OptionKind.Value, ValueName = "NUMBER", Required = true },
+            SourceOptions.Path("ledger", "FILE", "Ledger file."),
+            SourceOptions.Path("out", "FILE", "Write the plan JSON to this file."),
+        ]);
 
     public async Task<int> RunAsync(CommandContext context, CancellationToken cancellationToken)
     {
-        var engine = SourceOptions.CreateEngine(context.Arguments, out var provider, out var error);
-        if (engine is null || provider is null)
+        var (engine, provider) = SourceOptions.CreateEngine(context.Options);
+        if (!int.TryParse(context.Options.Value("tenant-id"), NumberStyles.None, CultureInfo.InvariantCulture, out var tenantId))
         {
-            context.Error.WriteLine(error);
-            return ExitCodes.UsageError;
+            throw new UsageException("Option --tenant-id must be a number.");
         }
 
-        if (!int.TryParse(context.Arguments.Value("--tenant-id"), NumberStyles.None, CultureInfo.InvariantCulture, out var tenantId))
-        {
-            context.Error.WriteLine("Option --tenant-id <number> is required.");
-            return ExitCodes.UsageError;
-        }
-
-        var outPath = context.Arguments.Value("--out");
-        if (outPath is not null && InventoryCommand.IsUnder(Path.GetFullPath(outPath), provider.RootPath))
-        {
-            context.Error.WriteLine("Option --out must not point inside the source directory.");
-            return ExitCodes.UsageError;
-        }
-
-        PleasanterOptions options;
-        try
-        {
-            options = PleasanterEnvironment.FromEnvironment(context.GetEnvironmentVariable);
-        }
-        catch (InvalidOperationException ex)
-        {
-            context.Error.WriteLine(ex.Message);
-            return ExitCodes.UsageError;
-        }
-
+        var outPath = SourceOptions.OutputPath(context.Options, provider);
+        var options = PleasanterEnvironment.FromEnvironment(context.GetEnvironmentVariable);
         var urlProblem = TargetUrl.Validate(options.BaseUrl);
         if (urlProblem is not null)
         {
-            context.Error.WriteLine(urlProblem);
-            return ExitCodes.UsageError;
+            throw new UsageException(urlProblem);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var report = engine.Run();
         LedgerFile ledger;
         try
         {
-            var ledgerPath = context.Arguments.Value("--ledger");
+            var ledgerPath = context.Options.Value("ledger");
             ledger = ledgerPath is null ? LedgerFile.Empty(report.SourceId) : LedgerFile.Load(ledgerPath, report.SourceId);
         }
         catch (LedgerCorruptException ex)
         {
-            context.Error.WriteLine(ex.Message);
-            return ExitCodes.Failure;
+            return context.Fail(Spec.Name, "LedgerCorrupt", ex.Message);
         }
 
         using var httpClient = httpClientFactory();
         var listed = await new ExtensionsApiClient(new PleasanterGateway(httpClient, options))
             .ListAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!listed.IsSuccess)
         {
-            context.Error.WriteLine(listed.FailureReason);
-            return ExitCodes.Failure;
+            return context.Fail(Spec.Name, "ApiRequestFailed", listed.FailureReason ?? "The API request failed.");
         }
 
         var plan = PlanBuilder.Build(report, listed.Records, ledger, options.BaseUrl, tenantId, (clock ?? TimeProvider.System).GetUtcNow());
-        context.Output.WriteLine($"Plan {plan.PlanId[..12]}  Source: {plan.SourceId}  Target: {plan.Target.BaseUrl} (tenant {plan.Target.TenantId})");
-        context.Output.WriteLine($"Target records read: {plan.Target.RecordsRead} (in tenant {plan.Target.RecordsInTenant}, other tenants {plan.Target.RecordsInOtherTenants})");
-        foreach (var pair in plan.ActionCounts)
-        {
-            context.Output.WriteLine($"  {pair.Key,-14} {pair.Value,4}");
-        }
-
-        context.Output.WriteLine($"Target records not managed by this source: {plan.UnmanagedTargetRecords} (never deleted by the tool)");
-        if (plan.ActionCounts["Conflict"] > 0 || plan.ActionCounts["Blocked"] > 0)
-        {
-            context.Output.WriteLine("The plan has conflicts or blocked settings. Resolve them before any change command.");
-        }
-
         if (outPath is not null)
         {
             InventoryJson.WriteAtomic(outPath, PlanBuilder.Serialize(plan));
-            context.Output.WriteLine("Plan written.");
         }
 
-        return ExitCodes.Success;
+        // 衝突・ブロックがある plan は、検査の失敗（終了コード 1）。plan のファイルは書いたうえで返す
+        List<CliIssue> errors = [];
+        foreach (var (action, text) in new[] { ("Conflict", "conflict with the target"), ("Blocked", "are blocked") })
+        {
+            if (plan.ActionCounts[action] > 0)
+            {
+                errors.Add(new CliIssue(action, $"{plan.ActionCounts[action]} setting(s) {text}."));
+            }
+        }
+
+        var exitCode = errors.Count == 0 ? ExitCodeValues.Success : ExitCodeValues.Failure;
+        if (context.Json())
+        {
+            return context.WriteJson(Spec.Name, exitCode, errors, writeFields: writer =>
+            {
+                writer.WriteString("planId", plan.PlanId);
+                writer.WriteCounts("actions", plan.ActionCounts);
+                writer.WriteString("sourceId", plan.SourceId);
+                writer.WriteString("targetBaseUrl", plan.Target.BaseUrl);
+                writer.WriteNumber("tenantId", plan.Target.TenantId);
+                writer.WriteNumber("recordsRead", plan.Target.RecordsRead);
+                writer.WriteNumber("recordsInTenant", plan.Target.RecordsInTenant);
+                writer.WriteNumber("recordsInOtherTenants", plan.Target.RecordsInOtherTenants);
+                writer.WriteNumber("unmanagedTargetRecords", plan.UnmanagedTargetRecords);
+                writer.WriteBoolean("written", outPath is not null);
+            });
+        }
+
+        var output = context.Output;
+        output.Result($"Plan {plan.PlanId[..12]}  Source: {plan.SourceId}  Target: {plan.Target.BaseUrl} (tenant {plan.Target.TenantId})");
+        output.Result($"Target records read: {plan.Target.RecordsRead} (in tenant {plan.Target.RecordsInTenant}, other tenants {plan.Target.RecordsInOtherTenants})");
+        foreach (var pair in plan.ActionCounts)
+        {
+            output.Result($"  {pair.Key,-14} {pair.Value,4}");
+        }
+
+        output.Result($"Target records not managed by this source: {plan.UnmanagedTargetRecords} (never deleted by the tool)");
+        if (outPath is not null)
+        {
+            output.Info("Plan written.");
+        }
+
+        if (exitCode == ExitCodeValues.Success)
+        {
+            output.Ok("Plan finished.");
+        }
+        else
+        {
+            output.Result("The plan has conflicts or blocked settings. Resolve them before any change command.");
+        }
+
+        return exitCode;
     }
 }

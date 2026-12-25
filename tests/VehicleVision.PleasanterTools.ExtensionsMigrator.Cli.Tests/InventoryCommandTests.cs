@@ -1,4 +1,5 @@
 using System.Text;
+using VehicleVision.PleasanterTools.Core.Contracts;
 using VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Inventory;
 
 namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Cli.Tests;
@@ -32,14 +33,14 @@ public sealed class InventoryCommandTests : IDisposable
         var error = new StringWriter();
 
         var inside = await app.RunAsync(["inventory", "--source", root, "--out", Path.Combine(root, "inv.json")], output, error, _ => null);
-        Assert.Equal(ExitCodes.UsageError, inside);
+        Assert.Equal(ExitCodeValues.UsageError, inside);
         Assert.False(File.Exists(Path.Combine(root, "inv.json")));
 
         var outside = Path.Combine(Path.GetTempPath(), "em-out-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             var ok = await app.RunAsync(["inventory", "--source", root, "--out", outside], output, error, _ => null);
-            Assert.Equal(ExitCodes.Success, ok);
+            Assert.Equal(ExitCodeValues.Success, ok);
             Assert.Equal(1, InventoryJson.Deserialize(File.ReadAllText(outside)).Summary.Units);
             Assert.Empty(Directory.GetFiles(Path.GetTempPath(), ".em-out-*.tmp"));
         }
@@ -60,14 +61,14 @@ public sealed class InventoryCommandTests : IDisposable
             var app = new CommandLineApp([new ValidateCommand()]);
 
             var clean = new StringWriter();
-            Assert.Equal(ExitCodes.Success, await app.RunAsync(["validate", "--source", root, "--source-id", "src1", "--inventory", saved], clean, new StringWriter(), _ => null));
+            Assert.Equal(ExitCodeValues.Success, await app.RunAsync(["validate", "--source", root, "--source-id", "src1", "--inventory", saved], clean, new StringWriter(), _ => null));
 
             Put("ExtendedScripts/s.js", "changed");
             Put("ExtendedScripts/new.js", "2");
             var drift = new StringWriter();
-            Assert.Equal(ExitCodes.Failure, await app.RunAsync(["validate", "--source", root, "--source-id", "src1", "--inventory", saved], drift, new StringWriter(), _ => null));
-            Assert.Contains("changed: src1:ExtendedScripts/s.js", drift.ToString(), StringComparison.Ordinal);
-            Assert.Contains("added: src1:ExtendedScripts/new.js", drift.ToString(), StringComparison.Ordinal);
+            Assert.Equal(ExitCodeValues.Failure, await app.RunAsync(["validate", "--source", root, "--source-id", "src1", "--inventory", saved], drift, new StringWriter(), _ => null));
+            Assert.Contains("error [changed] src1:ExtendedScripts/s.js", drift.ToString(), StringComparison.Ordinal);
+            Assert.Contains("error [added] src1:ExtendedScripts/new.js", drift.ToString(), StringComparison.Ordinal);
         }
         finally
         {
@@ -86,7 +87,7 @@ public sealed class InventoryCommandTests : IDisposable
                      ["inventory", "--source", root, "--source-id", "a b"],
                  })
         {
-            Assert.Equal(ExitCodes.UsageError, await app.RunAsync(args, new StringWriter(), new StringWriter(), _ => null));
+            Assert.Equal(ExitCodeValues.UsageError, await app.RunAsync(args, new StringWriter(), new StringWriter(), _ => null));
         }
     }
 }
