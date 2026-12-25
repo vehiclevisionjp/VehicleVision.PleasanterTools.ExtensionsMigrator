@@ -1,36 +1,44 @@
 using System.Text.RegularExpressions;
+using VehicleVision.PleasanterTools.Core.Cli;
+using VehicleVision.PleasanterTools.Core.Contracts;
 using VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Inventory;
 
 namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Cli;
 
-/// <summary><c>inventory</c> と <c>validate</c> が共有する、ソースと規則の読み込み。</summary>
+/// <summary><c>inventory</c>・<c>validate</c>・<c>plan</c> が共有する、ソースと規則の指定と読み込み。</summary>
 internal static partial class SourceOptions
 {
-    internal static readonly IReadOnlySet<string> Values = new HashSet<string> { "--source", "--source-id", "--rules" };
+    internal static OptionSpec Path(string name, string valueName, string description, bool required = false) => new()
+    {
+        Name = name,
+        Description = description,
+        Kind = OptionKind.Value,
+        ValueName = valueName,
+        Required = required,
+        ValueCompletion = OptionValueCompletion.File,
+    };
+
+    internal static IReadOnlyList<OptionSpec> All { get; } =
+    [
+        Path("source", "DIRECTORY", "The Parameters directory to read.", required: true),
+        new() { Name = "source-id", Description = "Identifier of the source.", Kind = OptionKind.Value, ValueName = "ID", DefaultValue = "local" },
+        Path("rules", "FILE", "Rules file (keep, exclude, replace)."),
+    ];
 
     [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$")]
     private static partial Regex SourceIdPattern();
 
-    /// <summary>エンジンを作る。引数の誤りは <c>error</c> に説明を入れて <c>null</c> を返す。</summary>
-    internal static InventoryEngine? CreateEngine(ParsedArguments arguments, out LocalSourceProvider? provider, out string? error)
+    /// <summary>エンジンを作る。引数の誤りは <see cref="UsageException"/>。</summary>
+    internal static (InventoryEngine Engine, LocalSourceProvider Provider) CreateEngine(ParsedOptions options)
     {
-        provider = null;
-        var sourcePath = arguments.Value("--source");
-        if (string.IsNullOrEmpty(sourcePath))
-        {
-            error = "Option --source <directory> is required.";
-            return null;
-        }
-
-        var sourceId = arguments.Value("--source-id") ?? "local";
+        var sourceId = options.Value("source-id")!;
         if (!SourceIdPattern().IsMatch(sourceId))
         {
-            error = "Option --source-id may contain only letters, digits, '.', '_' and '-' (up to 64 characters).";
-            return null;
+            throw new UsageException("Option --source-id may contain only letters, digits, '.', '_' and '-' (up to 64 characters).");
         }
 
         var rules = InventoryRules.Empty;
-        var rulesPath = arguments.Value("--rules");
+        var rulesPath = options.Value("rules");
         if (rulesPath is not null)
         {
             try
@@ -39,142 +47,187 @@ internal static partial class SourceOptions
             }
             catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
             {
-                error = ex is FormatException ? ex.Message : "The rules file could not be read.";
-                return null;
+                throw new UsageException(ex is FormatException ? ex.Message : "The rules file could not be read.");
             }
         }
 
         try
         {
-            provider = new LocalSourceProvider(sourcePath);
+            var provider = new LocalSourceProvider(options.Value("source")!);
+            return (new InventoryEngine(provider, sourceId, rules), provider);
         }
         catch (DirectoryNotFoundException)
         {
-            error = "The source directory does not exist.";
-            return null;
+            throw new UsageException("The source directory does not exist.");
+        }
+    }
+
+    /// <summary><c>--out</c> を返す。ソースの中を指していれば <see cref="UsageException"/>。</summary>
+    internal static string? OutputPath(ParsedOptions options, LocalSourceProvider provider)
+    {
+        var outPath = options.Value("out");
+        if (outPath is not null
+            && System.IO.Path.GetFullPath(outPath).StartsWith(
+                provider.RootPath + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UsageException("Option --out must not point inside the source directory.");
         }
 
-        error = null;
-        return new InventoryEngine(provider, sourceId, rules);
+        return outPath;
     }
 }
 
 /// <summary>ソースを棚卸しして、分類を出す。何も書かない（<c>--out</c> の出力先だけ）。</summary>
 public sealed class InventoryCommand : ICommand
 {
-    private static readonly IReadOnlySet<string> OutValues = new HashSet<string>(SourceOptions.Values) { "--out" };
-    private static readonly IReadOnlySet<string> None = new HashSet<string>();
-
-    public string Name => "inventory";
-
-    public string Summary => "List the extension files under a Parameters directory and classify them (read-only).";
-
-    public IReadOnlySet<string> ValueOptions => OutValues;
-
-    public IReadOnlySet<string> FlagOptions => None;
+    public CommandSpec Spec { get; } = new(
+        "inventory",
+        "List the extension files under a Parameters directory and classify them (read-only).",
+        [.. SourceOptions.All, SourceOptions.Path("out", "FILE", "Write the inventory JSON to this file.")]);
 
     public Task<int> RunAsync(CommandContext context, CancellationToken cancellationToken)
     {
-        var engine = SourceOptions.CreateEngine(context.Arguments, out var provider, out var error);
-        if (engine is null || provider is null)
-        {
-            context.Error.WriteLine(error);
-            return Task.FromResult(ExitCodes.UsageError);
-        }
+        var (engine, provider) = SourceOptions.CreateEngine(context.Options);
+        var outPath = SourceOptions.OutputPath(context.Options, provider);
 
-        var outPath = context.Arguments.Value("--out");
-        if (outPath is not null && IsUnder(Path.GetFullPath(outPath), provider.RootPath))
-        {
-            context.Error.WriteLine("Option --out must not point inside the source directory.");
-            return Task.FromResult(ExitCodes.UsageError);
-        }
-
+        cancellationToken.ThrowIfCancellationRequested();
         var report = engine.Run();
-        InventoryText.Write(context.Output, report);
+        cancellationToken.ThrowIfCancellationRequested();
         if (outPath is not null)
         {
             InventoryJson.WriteAtomic(outPath, InventoryJson.Serialize(report));
-            context.Output.WriteLine("Inventory written.");
         }
 
-        return Task.FromResult(ExitCodes.Success);
-    }
+        var errors = report.Diagnostics.Count(d => d.Severity == "error");
+        var warnings = report.Diagnostics.Count(d => d.Severity == "warning");
+        if (context.Json())
+        {
+            return Task.FromResult(context.WriteJson(Spec.Name, ExitCodeValues.Success, [], writeFields: writer =>
+            {
+                writer.WriteString("sourceId", report.SourceId);
+                writer.WriteString("ruleSet", report.RuleSet);
+                writer.WriteNumber("settings", report.Summary.Units);
+                writer.WriteNumber("files", report.Summary.Files);
+                writer.WriteCounts("settingsByClassification", report.Summary.UnitsByClassification);
+                writer.WriteCounts("filesByClassification", report.Summary.FilesByClassification);
+                writer.WriteCounts("diagnostics", new Dictionary<string, int> { ["errors"] = errors, ["warnings"] = warnings });
+                writer.WriteBoolean("written", outPath is not null);
+            }));
+        }
 
-    internal static bool IsUnder(string fullPath, string root) =>
-        fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        var output = context.Output;
+        output.Result($"Source: {report.SourceId}  Rule set: {report.RuleSet}");
+        output.Result($"Settings: {report.Summary.Units}  Files: {report.Summary.Files}");
+        foreach (var pair in report.Summary.UnitsByClassification)
+        {
+            output.Result($"  {pair.Key,-12} settings {pair.Value,4}  files {report.Summary.FilesByClassification[pair.Key],4}");
+        }
+
+        output.Result($"Diagnostics: {errors} error(s), {warnings} warning(s). Run 'validate' for details.");
+        if (outPath is not null)
+        {
+            output.Info("Inventory written.");
+        }
+
+        output.Ok("Inventory finished.");
+        return Task.FromResult(ExitCodeValues.Success);
+    }
 }
 
 /// <summary>棚卸しをやり直し、変換できないもの・重複・（指定があれば）前回の棚卸しとのずれを検査する。何も書かない。</summary>
 public sealed class ValidateCommand : ICommand
 {
-    private static readonly IReadOnlySet<string> InventoryValues = new HashSet<string>(SourceOptions.Values) { "--inventory" };
-    private static readonly IReadOnlySet<string> None = new HashSet<string>();
-
-    public string Name => "validate";
-
-    public string Summary => "Validate the conversion and, optionally, compare with a saved inventory (read-only).";
-
-    public IReadOnlySet<string> ValueOptions => InventoryValues;
-
-    public IReadOnlySet<string> FlagOptions => None;
+    public CommandSpec Spec { get; } = new(
+        "validate",
+        "Validate the conversion and, optionally, compare with a saved inventory (read-only).",
+        [.. SourceOptions.All, SourceOptions.Path("inventory", "FILE", "Saved inventory JSON to compare with.")]);
 
     public Task<int> RunAsync(CommandContext context, CancellationToken cancellationToken)
     {
-        var engine = SourceOptions.CreateEngine(context.Arguments, out _, out var error);
-        if (engine is null)
-        {
-            context.Error.WriteLine(error);
-            return Task.FromResult(ExitCodes.UsageError);
-        }
+        var (engine, _) = SourceOptions.CreateEngine(context.Options);
 
-        var report = engine.Run();
-        var errors = report.Diagnostics.Count(d => d.Severity == "error");
-        var warnings = report.Diagnostics.Count(d => d.Severity == "warning");
-        foreach (var diagnostic in report.Diagnostics)
-        {
-            context.Output.WriteLine($"{diagnostic.Severity}: {diagnostic.Code}: {diagnostic.SourceKey}: {diagnostic.Message}");
-        }
-
-        var inventoryPath = context.Arguments.Value("--inventory");
+        // 検査を始められない（読めない）ときは使い方の誤りなので、何か出力する前に読む
+        InventoryReport? saved = null;
+        var inventoryPath = context.Options.Value("inventory");
         if (inventoryPath is not null)
         {
-            InventoryReport saved;
             try
             {
                 saved = InventoryJson.Deserialize(File.ReadAllText(inventoryPath));
             }
             catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
             {
-                context.Error.WriteLine(ex is FormatException ? ex.Message : "The inventory file could not be read.");
-                return Task.FromResult(ExitCodes.UsageError);
-            }
-
-            foreach (var drift in InventoryComparer.Compare(saved, report))
-            {
-                context.Output.WriteLine($"error: {drift}");
-                errors++;
+                throw new UsageException(ex is FormatException ? ex.Message : "The inventory file could not be read.");
             }
         }
 
-        context.Output.WriteLine($"Validation finished: {errors} error(s), {warnings} warning(s).");
-        return Task.FromResult(errors == 0 ? ExitCodes.Success : ExitCodes.Failure);
-    }
-}
+        cancellationToken.ThrowIfCancellationRequested();
+        var report = engine.Run();
+        cancellationToken.ThrowIfCancellationRequested();
 
-/// <summary>人が読む要約。ファイルの本文・パスの一覧は出さず、件数と分類だけ。</summary>
-internal static class InventoryText
-{
-    internal static void Write(TextWriter output, InventoryReport report)
-    {
-        output.WriteLine($"Source: {report.SourceId}  Rule set: {report.RuleSet}");
-        output.WriteLine($"Settings: {report.Summary.Units}  Files: {report.Summary.Files}");
-        foreach (var pair in report.Summary.UnitsByClassification)
+        var errors = new List<(string Text, CliIssue Issue)>();
+        var warnings = new List<(string Text, CliIssue Issue)>();
+        foreach (var d in report.Diagnostics)
         {
-            output.WriteLine($"  {pair.Key,-12} settings {pair.Value,4}  files {report.Summary.FilesByClassification[pair.Key],4}");
+            (d.Severity == "error" ? errors : warnings).Add((
+                $"{d.Severity} [{d.Code}] {d.SourceKey}: {d.Message}",
+                new CliIssue(PascalCase(d.Code), d.Message, d.SourceKey)));
         }
 
-        var errors = report.Diagnostics.Count(d => d.Severity == "error");
-        var warnings = report.Diagnostics.Count(d => d.Severity == "warning");
-        output.WriteLine($"Diagnostics: {errors} error(s), {warnings} warning(s). Run 'validate' for details.");
+        foreach (var drift in saved is null ? [] : InventoryComparer.Compare(saved, report))
+        {
+            errors.Add(($"error {DriftText(drift)}", DriftIssue(drift)));
+        }
+
+        var exitCode = errors.Count == 0 ? ExitCodeValues.Success : ExitCodeValues.Failure;
+        if (context.Json())
+        {
+            return Task.FromResult(context.WriteJson(
+                Spec.Name,
+                exitCode,
+                [.. errors.Select(e => e.Issue)],
+                [.. warnings.Select(w => w.Issue)],
+                writer => writer.WriteCounts(
+                    "checked",
+                    new Dictionary<string, int> { ["settings"] = report.Summary.Units, ["files"] = report.Summary.Files })));
+        }
+
+        // 見つかった問題は検査の結果なので、stdout へ出す（[ERROR]・[WARN] はコマンド自体の失敗と警告に使う）
+        foreach (var (text, _) in warnings.Concat(errors))
+        {
+            context.Output.Result(text);
+        }
+
+        var summary = $"Validation finished: {errors.Count} error(s), {warnings.Count} warning(s).";
+        if (exitCode == ExitCodeValues.Success)
+        {
+            context.Output.Ok(summary);
+        }
+        else
+        {
+            context.Output.Result(summary);
+        }
+
+        return Task.FromResult(exitCode);
     }
+
+    // InventoryComparer の文は「種類」または「種類: 詳細」の形
+    private static string DriftText(string drift)
+    {
+        var separator = drift.IndexOf(": ", StringComparison.Ordinal);
+        return separator < 0 ? $"[{drift}]" : $"[{drift[..separator]}] {drift[(separator + 2)..]}";
+    }
+
+    private static CliIssue DriftIssue(string drift)
+    {
+        var separator = drift.IndexOf(": ", StringComparison.Ordinal);
+        var kind = separator < 0 ? drift : drift[..separator];
+        var path = separator < 0 || kind == "rule-set-changed" ? null : drift[(separator + 2)..];
+        return new CliIssue(PascalCase(kind), drift, path);
+    }
+
+    /// <summary><c>duplicate-name</c> のような固定のコードを、<c>--json</c> の <c>code</c> の形（<c>DuplicateName</c>）にする。</summary>
+    private static string PascalCase(string code) =>
+        string.Concat(code.Split('-', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
 }

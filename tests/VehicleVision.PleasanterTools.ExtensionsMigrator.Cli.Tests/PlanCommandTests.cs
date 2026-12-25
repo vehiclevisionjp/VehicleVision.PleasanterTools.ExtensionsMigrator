@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using VehicleVision.PleasanterTools.Core.Contracts;
 using VehicleVision.PleasanterTools.ExtensionsMigrator.Engine.Plan;
 
 namespace VehicleVision.PleasanterTools.ExtensionsMigrator.Cli.Tests;
@@ -40,8 +41,8 @@ public sealed class PlanCommandTests : IDisposable
 
     private static string? Env(string name) => name switch
     {
-        "PLEASANTER_BASE_URL" => Base,
-        "PLEASANTER_API_KEY" => Key,
+        "VVPT_PLEASANTER_BASE_URL" => Base,
+        "VVPT_PLEASANTER_API_KEY" => Key,
         _ => null,
     };
 
@@ -59,12 +60,40 @@ public sealed class PlanCommandTests : IDisposable
         {
             var code = await app.RunAsync(["plan", "--source", root, "--source-id", "s", "--tenant-id", "1", "--out", outPath], output, error, Env);
 
-            Assert.Equal(ExitCodes.Success, code);
+            Assert.Equal(ExitCodeValues.Success, code);
             Assert.All(handler!.Uris, u => Assert.EndsWith("/api/extensions/Get", u, StringComparison.Ordinal));
             var written = File.ReadAllText(outPath);
             Assert.Equal(PlanReport.CurrentFormatVersion, JsonDocument.Parse(written).RootElement.GetProperty("formatVersion").GetInt32());
             Assert.DoesNotContain(Key, written + output + error, StringComparison.Ordinal);
             Assert.Contains("never deleted", output.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(outPath);
+        }
+    }
+
+    [Fact]
+    public async Task 衝突がある_plan_は_1_で終わり_ファイルは書き_json_に内訳を出す()
+    {
+        Put("ExtendedScripts/a.js", "1");
+        var listed = "{\"StatusCode\":200,\"Response\":{\"Data\":[{\"ExtensionId\":1,\"TenantId\":1,\"ExtensionType\":\"Script\",\"ExtensionName\":\"a.js\",\"ExtensionSettings\":{},\"Body\":\"other\",\"Disabled\":false}]}}";
+        var command = new PlanCommand(() => new HttpClient(new CountingHandler(_ => Json(HttpStatusCode.OK, listed))));
+        var app = new CommandLineApp([command]);
+        var output = new StringWriter();
+        var outPath = Path.Combine(Path.GetTempPath(), "em-plan-out-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var code = await app.RunAsync(["plan", "--source", root, "--tenant-id", "1", "--out", outPath, "--json"], output, new StringWriter(), Env);
+
+            Assert.Equal(ExitCodeValues.Failure, code);
+            Assert.True(File.Exists(outPath));
+            var json = JsonDocument.Parse(output.ToString()).RootElement;
+            Assert.False(json.GetProperty("ok").GetBoolean());
+            Assert.Equal("Conflict", json.GetProperty("errors")[0].GetProperty("code").GetString());
+            Assert.Equal(1, json.GetProperty("actions").GetProperty("Conflict").GetInt32());
+            Assert.Equal(64, json.GetProperty("planId").GetString()!.Length);
+            Assert.DoesNotContain(Key, output.ToString(), StringComparison.Ordinal);
         }
         finally
         {
@@ -83,17 +112,17 @@ public sealed class PlanCommandTests : IDisposable
         async Task<int> Run(PlanCommand command, string[] args, Func<string, string?>? env = null) =>
             await new CommandLineApp([command]).RunAsync(args, new StringWriter(), new StringWriter(), env ?? Env);
 
-        Assert.Equal(ExitCodes.UsageError, await Run(ok, ["plan", "--source", root]));
-        Assert.Equal(ExitCodes.UsageError, await Run(ok, ["plan", "--source", root, "--tenant-id", "x"]));
-        Assert.Equal(ExitCodes.UsageError, await Run(ok, ["plan", "--source", root, "--tenant-id", "1"], n => n == "PLEASANTER_BASE_URL" ? http[0] : Env(n)));
-        Assert.Equal(ExitCodes.UsageError, await Run(ok, ["plan", "--source", root, "--tenant-id", "1", "--out", Path.Combine(root, "p.json")]));
-        Assert.Equal(ExitCodes.Failure, await Run(denied, ["plan", "--source", root, "--tenant-id", "1"]));
+        Assert.Equal(ExitCodeValues.UsageError, await Run(ok, ["plan", "--source", root]));
+        Assert.Equal(ExitCodeValues.UsageError, await Run(ok, ["plan", "--source", root, "--tenant-id", "x"]));
+        Assert.Equal(ExitCodeValues.UsageError, await Run(ok, ["plan", "--source", root, "--tenant-id", "1"], n => n == "VVPT_PLEASANTER_BASE_URL" ? http[0] : Env(n)));
+        Assert.Equal(ExitCodeValues.UsageError, await Run(ok, ["plan", "--source", root, "--tenant-id", "1", "--out", Path.Combine(root, "p.json")]));
+        Assert.Equal(ExitCodeValues.Failure, await Run(denied, ["plan", "--source", root, "--tenant-id", "1"]));
 
         var bad = Path.Combine(Path.GetTempPath(), "em-badledger-" + Guid.NewGuid().ToString("N") + ".json");
         File.WriteAllText(bad, "{ truncated");
         try
         {
-            Assert.Equal(ExitCodes.Failure, await Run(ok, ["plan", "--source", root, "--source-id", "s", "--tenant-id", "1", "--ledger", bad]));
+            Assert.Equal(ExitCodeValues.Failure, await Run(ok, ["plan", "--source", root, "--source-id", "s", "--tenant-id", "1", "--ledger", bad]));
         }
         finally
         {

@@ -11,7 +11,7 @@ public static class TargetUrl
     /// <summary>DotNetClient と同じ規則で検査する（https のみ。ループバックだけ http 可。資格情報・クエリ・フラグメントは不可）。</summary>
     /// <remarks>
     /// 通信の前に使い方の誤りとして止めるための事前検査。規則は DotNetClient の <see cref="PleasanterOptions.Validate"/> と同一にするため、
-    /// 自前では持たない。説明に URL や API キーは含まれない。
+    /// 自前では持たない。DotNetClient の説明は日本語なので、コンソールに出す説明は固定の英語にする（URL や API キーは含めない）。
     /// DotNetClient 0.6.0 以降の <see cref="PleasanterOptions.Validate"/> は認証の設定（API キーか Cookie のちょうど 1 つ）も検査するため、
     /// URL だけを検査できるよう、送らない仮の API キーを入れる（通信はしない）。
     /// </remarks>
@@ -23,9 +23,9 @@ public static class TargetUrl
             new PleasanterOptions { BaseUrl = baseUrl, ApiKey = ValidationOnlyApiKey }.Validate();
             return null;
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException)
         {
-            return ex.Message;
+            return "The base URL cannot be used. Use an absolute https URL (http only for loopback) without credentials, query or fragment.";
         }
     }
 
